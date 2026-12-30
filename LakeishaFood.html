@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LAKEISHA FOOD — Application Complète (IA, Maps, KDS, Mobile Money)</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons CDN -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Leaflet Maps CDN -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Google Font: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        brand: {
+                            50: '#fff7ed', 100: '#ffedd5', 200: '#fed7aa', 300: '#fdba74',
+                            400: '#fb923c', 500: '#f97316', 600: '#ea580c', 700: '#c2410c',
+                            800: '#9a3412', 900: '#7c2d12',
+                        },
+                        slateDark: { 950: '#0f172a', 900: '#1e293b', 800: '#334155' }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #f8fafc; color: #1e293b; -webkit-tap-highlight-color: transparent; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        #tracking-map { height: 260px; border-radius: 1rem; z-index: 10; }
+
+        @media print {
+            body * { visibility: hidden; }
+            #print-area, #print-area * { visibility: visible; }
+            #print-area { position: absolute; left: 0; top: 0; width: 100%; background: #ffffff; padding: 12px; margin: 0; }
+            .no-print { display: none !important; }
+        }
+    </style>
+</head>
+<body class="font-sans antialiased overflow-x-hidden min-h-screen flex flex-col">
+
+    <div id="app-root" class="flex-1 flex flex-col min-h-screen"></div>
+
+    <!-- DRAWER PANIER -->
+    <div id="cart-backdrop" onclick="closeCartDrawer()" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden no-print"></div>
+    <aside id="cart-drawer" class="fixed top-0 right-0 z-50 h-full w-full max-w-md bg-white shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out flex flex-col no-print">
+        <div class="px-5 py-4 bg-slateDark-950 text-white flex items-center justify-between shrink-0">
+            <h3 class="font-bold text-base flex items-center gap-2">
+                <i data-lucide="shopping-bag" class="w-5 h-5 text-brand-400"></i> Mon Panier
+            </h3>
+            <button onclick="closeCartDrawer()" class="w-8 h-8 rounded-full bg-slateDark-900 hover:bg-slate-700 flex items-center justify-center text-slate-300">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+        <div id="cart-drawer-body" class="flex-1 overflow-y-auto p-5 space-y-4"></div>
+    </aside>
+
+    <!-- MODAL UNIVERSEL -->
+    <div id="modal-backdrop" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden items-center justify-center p-3 sm:p-4 no-print">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 shrink-0">
+                <h3 id="modal-title" class="font-bold text-slateDark-950 text-base sm:text-lg truncate pr-2">Aperçu</h3>
+                <button onclick="closeModal()" class="w-8 h-8 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-500 shrink-0">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div id="modal-body" class="p-4 sm:p-6 overflow-y-auto flex-1 bg-slate-50/40"></div>
+            <div id="modal-footer" class="px-5 py-3.5 border-t border-slate-100 bg-white flex flex-wrap items-center justify-end gap-2.5 shrink-0"></div>
+        </div>
+    </div>
+
+    <div id="print-area" class="hidden"></div>
+    <div id="toast-container" class="fixed bottom-20 sm:bottom-5 right-4 z-[60] flex flex-col gap-2 no-print max-w-xs sm:max-w-sm"></div>
+
+    <script>
+        const STORAGE_KEY = 'lakeisha_food_auth_v5';
+        const SESSION_KEY = 'lakeisha_food_session_v5';
+
+        const PROMO_CODES = { 'LAKEISHA10': 0.10 };
+        const CATEGORIES = ['Tous', 'Shawarma & Pizza', 'Cantine Maison', 'Jus Naturels', 'Pâtisserie', 'Traiteur'];
+        const STATIONS = [
+            { id: 'ALL', label: 'Tous les postes' },
+            { id: 'CHAUD_SNACK', label: 'Chaud / Snack' },
+            { id: 'CANTINE', label: 'Cantine Maison' },
+            { id: 'FROID_JUS', label: 'Froid / Jus' },
+            { id: 'PATISSERIE', label: 'Pâtisserie / Traiteur' }
+        ];
+        const ORDER_STATUSES = ['En attente', 'En préparation', 'En route', 'Livrée', 'Annulée'];
+
+        const ZONES = [
+            { name: 'Himbi', fee: 1.50, travelTime: 14, lat: -1.6820, lng: 29.2180 },
+            { name: 'Katindo', fee: 1.50, travelTime: 16, lat: -1.6741, lng: 29.2285 },
+            { name: 'Les Volcans', fee: 2.00, travelTime: 12, lat: -1.6780, lng: 29.2340 },
+            { name: 'Keshero', fee: 2.50, travelTime: 22, lat: -1.6870, lng: 29.2050 },
+            { name: 'Birere', fee: 1.50, travelTime: 15, lat: -1.6930, lng: 29.2420 },
+            { name: 'Mugunga', fee: 3.50, travelTime: 30, lat: -1.6620, lng: 29.1850 }
+        ];
+        const KITCHEN_COORDS = { lat: -1.6741, lng: 29.2285 };
+
+        const FALLBACK_IMG = 'https://placehold.co/600x400/ea580c/ffffff?text=LAKEISHA+FOOD';
+
+        const DEFAULT_MENU = [
+            {
+                id: 'p1', name: 'Shawarma Poulet Maison', category: 'Shawarma & Pizza', station: 'CHAUD_SNACK', price: 5.00, prepTime: 12,
+                image: 'https://images.unsplash.com/photo-1529006557810-274b9b2fc783?auto=format&fit=crop&w=800&q=80',
+                desc: 'Pain libanais chaud, poulet mariné aux épices maison, frites et sauce ail crémeuse.',
+                tags: ['rapide', 'épicé', 'reconfort', 'energie']
+            },
+            {
+                id: 'p2', name: 'Pizza Spéciale Lakeisha', category: 'Shawarma & Pizza', station: 'CHAUD_SNACK', price: 10.00, prepTime: 18,
+                image: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=800&q=80',
+                desc: 'Pâte fraîche étirée à la main, mozzarella fondante, poulet fumé, poivrons et origan.',
+                tags: ['partage', 'reconfort', 'fete']
+            },
+            {
+                id: 'p3', name: 'Poulet Grillé Royal', category: 'Cantine Maison', station: 'CANTINE', price: 12.00, prepTime: 20,
+                image: 'https://images.unsplash.com/photo-1598103442097-8b74394b95c6?auto=format&fit=crop&w=800&q=80',
+                desc: 'Demi-poulet fermier mariné et grillé au charbon de bois avec accompagnement du jour.',
+                tags: ['energie', 'reconfort', 'partage']
+            },
+            {
+                id: 'p4', name: 'Riz Jollof & Tilapia Braisé', category: 'Cantine Maison', station: 'CANTINE', price: 11.50, prepTime: 20,
+                image: 'https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?auto=format&fit=crop&w=800&q=80',
+                desc: 'Riz Jollof parfumé accompagné d’un filet de tilapia braisé et oignons caramélisés.',
+                tags: ['reconfort', 'energie']
+            },
+            {
+                id: 'p5', name: 'Jus Naturel Mangue-Gingembre', category: 'Jus Naturels', station: 'FROID_JUS', price: 2.50, prepTime: 4,
+                image: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=800&q=80',
+                desc: 'Pressé à la minute avec mangue fraîche, gingembre, citron vert et touche de miel.',
+                tags: ['rapide', 'frais', 'energie']
+            },
+            {
+                id: 'p6', name: 'Gâteau Anniversaire (Sur commande)', category: 'Pâtisserie', station: 'PATISSERIE', price: 25.00, prepTime: 1440,
+                image: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&w=800&q=80',
+                desc: 'Gâteau personnalisé (chocolat ou vanille). Acompte automatique de 50 % à la commande.',
+                tags: ['fete', 'partage', 'planifie']
+            },
+            {
+                id: 'p7', name: 'Pack Buffet Traiteur (10 pers.)', category: 'Traiteur', station: 'PATISSERIE', price: 85.00, prepTime: 1440,
+                image: 'https://images.unsplash.com/photo-1555244162-803834f70033?auto=format&fit=crop&w=800&q=80',
+                desc: 'Assortiment événementiel : mini-shawarmas, pizzas, brochettes et jus naturels. Acompte 50 %.',
+                tags: ['fete', 'partage', 'planifie']
+            }
+        ];
+
+        function createInitialData() {
+            const now = new Date();
+            const ago = (m) => new Date(now.getTime() - m * 60000).toISOString();
+            return {
+                nextOrderNum: 2045,
+                taxRate: 16,
+                users: [
+                    { id: 'u-admin-1', name: 'Administrateur LAKEISHA', email: 'admin@lakeishafood.com', password: 'admin123', phone: '+243 990 000 111', zone: 'Les Volcans', address: 'Siège LAKEISHA FOOD', role: 'admin' },
+                    { id: 'u-client-1', name: 'Marie-Claire Kabongo', email: 'client@lakeishafood.com', password: 'client123', phone: '+243 998 112 345', zone: 'Himbi', address: 'Av. du Lac, n°14', role: 'client' }
+                ],
+                drivers: [
+                    { id: 'd1', name: 'Patrick Mwamba', phone: '+243 991 222 333', status: 'Disponible' },
+                    { id: 'd2', name: 'David Kasereka', phone: '+243 812 444 555', status: 'Disponible' },
+                    { id: 'd3', name: 'Samuel Bahati', phone: '+243 970 666 777', status: 'En course' }
+                ],
+                menu: JSON.parse(JSON.stringify(DEFAULT_MENU)),
+                orders: [
+                    {
+                        id: 'CMD-2042', invoiceId: 'FAC-2042', receiptId: 'REC-9042', pickupCode: '4821',
+                        customerId: 'u-client-1', customer: 'Marie-Claire Kabongo', phone: '+243 998 112 345',
+                        zone: 'Himbi', address: 'Av. du Lac, n°14', mode: 'Livraison',
+                        items: [
+                            { id: 'p1', name: 'Shawarma Poulet Maison', price: 5.00, qty: 2, station: 'CHAUD_SNACK' },
+                            { id: 'p5', name: 'Jus Naturel Mangue-Gingembre', price: 2.50, qty: 1, station: 'FROID_JUS' }
+                        ],
+                        subtotal: 12.50, deliveryFee: 1.50, discount: 0, promoCode: '', tax: 2.00, total: 16.00,
+                        depositRequired: 0, amountPaid: 16.00, balanceDue: 0,
+                        paymentMethod: 'M-Pesa', paymentPhone: '+243 998 112 345', paymentStatus: 'Payée',
+                        deliveryStatus: 'En route', driver: 'Samuel Bahati', estMinutes: 26, createdAt: ago(18)
+                    }
+                ]
+            };
+        }
+
+        function loadData() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && Array.isArray(parsed.menu) && Array.isArray(parsed.users) && Array.isArray(parsed.orders)) return parsed;
+                }
+            } catch (err) { console.error(err); }
+            const fresh = createInitialData();
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+            return fresh;
+        }
+
+        function loadSession() {
+            try {
+                const raw = localStorage.getItem(SESSION_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) { return null; }
+        }
+
+        let state = {
+            data: loadData(),
+            session: loadSession(),
+            authTab: 'client',
+            clientAuthMode: 'login',
+            clientTab: 'menu', // 'menu' | 'orders'
+            adminPage: 'dashboard', // 'dashboard' | 'kds' | 'deliveries' | 'receipts' | 'invoices' | 'menu-mgmt' | 'drivers'
+            kdsStation: 'ALL',
+            cart: [],
+            promoInput: '',
+            appliedPromo: '',
+            clientCategory: 'Tous',
+            clientSearch: '',
+            aiPrompt: '',
+            aiResponse: null,
+            paymentMethod: 'M-Pesa',
+            paymentPhone: '',
+            orderMode: 'Livraison',
+            activeTrackingOrderId: null,
+            deliveryFilterStatus: 'Tous',
+            deliveryFilterDriver: 'Tous',
+            invoiceSearch: '',
+            invoiceFilterStatus: 'Tous'
+        };
+
+        let leafletMap = null;
+        let courierMarker = null;
+        let mapTimer = null;
+
+        function saveData() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data)); }
+        function saveSession(user) {
+            state.session = user;
+            if (user) {
+                localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+                state.paymentPhone = user.phone || '';
+            } else localStorage.removeItem(SESSION_KEY);
+        }
+
+        const formatUSD = (n) => `$${Number(n || 0).toFixed(2)}`;
+        const formatDateTime = (iso) => {
+            const d = new Date(iso);
+            return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' +
+                   d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        };
+        const getETA = (iso, mins) => new Date(new Date(iso).getTime() + mins * 60000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+        function refreshIcons() { if (window.lucide) window.lucide.createIcons(); }
+        function showToast(msg, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const bg = { success: 'bg-emerald-600 text-white', info: 'bg-slateDark-950 text-white', warning: 'bg-amber-500 text-slateDark-950', error: 'bg-red-600 text-white' }[type] || 'bg-slateDark-950 text-white';
+            const el = document.createElement('div');
+            el.className = `${bg} px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium transform translate-y-2 opacity-0 transition-all duration-300`;
+            el.textContent = msg;
+            container.appendChild(el);
+            requestAnimationFrame(() => el.classList.remove('translate-y-2', 'opacity-0'));
+            setTimeout(() => { el.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => el.remove(), 300); }, 3200);
+        }
+
+        function render() {
+            const root = document.getElementById('app-root');
+            if (!state.session) root.innerHTML = renderAuthScreen();
+            else if (state.session.role === 'admin') root.innerHTML = renderHeader() + renderAdminApp();
+            else root.innerHTML = renderHeader() + renderClientApp();
+            refreshIcons();
+            if (state.session && state.session.role === 'client' && state.clientTab === 'orders') {
+                setTimeout(initTrackingMap, 60);
+            }
+        }
+
+        // --- AUTHENTIFICATION ---
+        function renderAuthScreen() {
+            const isClient = state.authTab === 'client';
+            const isRegister = isClient && state.clientAuthMode === 'register';
+            return `
+                <div class="min-h-screen flex flex-col lg:flex-row bg-slate-50">
+                    <div class="relative lg:w-1/2 bg-slateDark-950 text-white p-8 sm:p-12 flex flex-col justify-between overflow-hidden min-h-[240px]">
+                        <img src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=1400&q=80" onerror="this.src='${FALLBACK_IMG}'" class="absolute inset-0 w-full h-full object-cover opacity-30">
+                        <div class="relative z-10 flex items-center gap-3">
+                            <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center shadow-lg"><i data-lucide="utensils" class="w-6 h-6 text-white"></i></div>
+                            <div><div class="font-extrabold text-xl tracking-tight leading-none">LAKEISHA</div><div class="text-[11px] font-bold text-brand-400 tracking-[0.25em] uppercase">FOOD</div></div>
+                        </div>
+                        <div class="relative z-10 my-6 lg:my-0 max-w-md">
+                            <h1 class="text-2xl sm:text-4xl font-extrabold leading-tight mb-3">Cuisine moderne, IA, Maps en direct & Mobile Money.</h1>
+                            <p class="text-slate-200 text-sm">Shawarma, pizza, cantine maison, jus naturels, gâteaux et service traiteur — gérés par postes cuisine (KDS).</p>
+                        </div>
+                        <div class="relative z-10 hidden lg:flex items-center gap-6 text-xs text-slate-300">
+                            <span class="flex items-center gap-1.5"><i data-lucide="sparkles" class="w-4 h-4 text-brand-400"></i> IA Chef Émotionnel</span>
+                            <span class="flex items-center gap-1.5"><i data-lucide="map-pin" class="w-4 h-4 text-brand-400"></i> Suivi Maps en direct</span>
+                            <span class="flex items-center gap-1.5"><i data-lucide="smartphone" class="w-4 h-4 text-brand-400"></i> Mobile Money</span>
+                        </div>
+                    </div>
+                    <div class="flex-1 flex items-center justify-center p-5 sm:p-10">
+                        <div class="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-100 p-6 sm:p-8">
+                            <div class="grid grid-cols-2 bg-slate-100 p-1 rounded-2xl mb-6">
+                                <button onclick="state.authTab='client'; render();" class="py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 ${isClient ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-500'}"><i data-lucide="user" class="w-4 h-4"></i> Client</button>
+                                <button onclick="state.authTab='admin'; render();" class="py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 ${!isClient ? 'bg-slateDark-950 text-white shadow-sm' : 'text-slate-500'}"><i data-lucide="shield-check" class="w-4 h-4"></i> Admin / KDS</button>
+                            </div>
+                            ${isClient ? `
+                                <div class="flex items-center justify-between mb-5">
+                                    <h2 class="text-xl font-extrabold text-slateDark-950">${isRegister ? 'Créer un compte' : 'Connexion Client'}</h2>
+                                    <button onclick="state.clientAuthMode='${isRegister ? 'login' : 'register'}'; render();" class="text-xs font-bold text-brand-600 hover:underline">${isRegister ? 'Déjà inscrit ?' : 'S’inscrire'}</button>
+                                </div>
+                                ${isRegister ? `
+                                    <form onsubmit="handleClientRegister(event)" class="space-y-3">
+                                        <input id="reg-name" type="text" required placeholder="Nom complet *" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                        <input id="reg-phone" type="tel" required placeholder="Téléphone *" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                        <input id="reg-email" type="email" required placeholder="Email *" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                        <input id="reg-pass" type="password" required minlength="4" placeholder="Mot de passe *" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                        <div class="grid grid-cols-2 gap-2.5">
+                                            <select id="reg-zone" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">${ZONES.map(z => `<option value="${z.name}">${z.name}</option>`).join('')}</select>
+                                            <input id="reg-address" type="text" required placeholder="Adresse *" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                        </div>
+                                        <button type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-3 rounded-xl shadow-md">Créer mon compte</button>
+                                    </form>
+                                ` : `
+                                    <form onsubmit="handleLogin(event, 'client')" class="space-y-3.5">
+                                        <input id="login-email" type="email" required value="client@lakeishafood.com" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                        <input id="login-pass" type="password" required value="client123" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                        <button type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-3 rounded-xl shadow-md">Se connecter</button>
+                                    </form>
+                                    <button onclick="quickDemoLogin('client')" class="mt-4 w-full py-2 bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold text-xs rounded-xl border border-brand-200">Connexion rapide Client (Démo)</button>
+                                `}
+                            ` : `
+                                <h2 class="text-xl font-extrabold text-slateDark-950 mb-4">Connexion Administrateur</h2>
+                                <form onsubmit="handleLogin(event, 'admin')" class="space-y-3.5">
+                                    <input id="login-email" type="email" required value="admin@lakeishafood.com" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                    <input id="login-pass" type="password" required value="admin123" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                                    <button type="submit" class="w-full bg-slateDark-950 hover:bg-slateDark-800 text-white font-bold py-3 rounded-xl shadow-md">Accéder au Dashboard & KDS</button>
+                                </form>
+                                <button onclick="quickDemoLogin('admin')" class="mt-4 w-full py-2 bg-slate-100 hover:bg-slate-200 text-slateDark-950 font-bold text-xs rounded-xl border border-slate-300">Connexion rapide Admin (Démo)</button>
+                            `}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function handleLogin(e, role) {
+            e.preventDefault();
+            const email = document.getElementById('login-email').value.trim().toLowerCase();
+            const pass = document.getElementById('login-pass').value;
+            const user = state.data.users.find(u => u.email.toLowerCase() === email && u.password === pass && u.role === role);
+            if (!user) { showToast('Identifiants invalides.', 'error'); return; }
+            saveSession({ ...user });
+            showToast(`Bienvenue, ${user.name} !`, 'success');
+            render();
+        }
+        function quickDemoLogin(role) {
+            const user = state.data.users.find(u => u.role === role);
+            if (!user) return;
+            saveSession({ ...user });
+            render();
+        }
+        function handleClientRegister(e) {
+            e.preventDefault();
+            const newUser = {
+                id: 'u-cli-' + Date.now(), name: document.getElementById('reg-name').value.trim(),
+                phone: document.getElementById('reg-phone').value.trim(), email: document.getElementById('reg-email').value.trim().toLowerCase(),
+                password: document.getElementById('reg-pass').value, zone: document.getElementById('reg-zone').value,
+                address: document.getElementById('reg-address').value.trim(), role: 'client'
+            };
+            if (state.data.users.some(u => u.email === newUser.email)) { showToast('Email déjà utilisé.', 'warning'); return; }
+            state.data.users.push(newUser); saveData(); saveSession({ ...newUser });
+            render();
+        }
+        function logout() {
+            if (mapTimer) clearInterval(mapTimer);
+            saveSession(null); state.cart = []; closeCartDrawer(); render();
+        }
+
+        function renderHeader() {
+            const isAdmin = state.session.role === 'admin';
+            const cartCount = state.cart.reduce((s, i) => s + i.qty, 0);
+            return `
+                <header class="sticky top-0 z-40 bg-slateDark-950 text-white shadow-md no-print">
+                    <div class="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2.5">
+                            ${isAdmin ? `<button onclick="toggleAdminSidebar()" class="lg:hidden p-2 rounded-xl bg-slateDark-900 border border-slate-700"><i data-lucide="menu" class="w-5 h-5"></i></button>` : ''}
+                            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center"><i data-lucide="utensils" class="w-5 h-5 text-white"></i></div>
+                            <div class="leading-none"><div class="font-extrabold text-sm sm:text-lg">LAKEISHA</div><div class="text-[10px] font-bold text-brand-400 tracking-[0.2em]">FOOD</div></div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            ${!isAdmin ? `<button onclick="openCartDrawer()" class="bg-brand-600 hover:bg-brand-500 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2"><i data-lucide="shopping-bag" class="w-4 h-4"></i><span class="hidden sm:inline">Panier</span><span class="bg-white text-brand-600 px-1.5 py-0.5 rounded-full">${cartCount}</span></button>` : ''}
+                            <button onclick="logout()" class="bg-slateDark-900 hover:bg-red-600 text-slate-200 px-3 py-2 rounded-xl text-xs font-bold border border-slate-700 flex items-center gap-1.5"><i data-lucide="log-out" class="w-4 h-4"></i><span class="hidden sm:inline">Déconnexion</span></button>
+                        </div>
+                    </div>
+                </header>
+            `;
+        }
+
+        // --- ESPACE CLIENT ---
+        function renderClientApp() {
+            return `
+                <div class="bg-white border-b border-slate-200 sticky top-16 z-30 no-print">
+                    <div class="max-w-7xl mx-auto px-4 flex items-center gap-6">
+                        <button onclick="state.clientTab='menu'; render();" class="py-3.5 text-sm font-bold border-b-2 flex items-center gap-2 ${state.clientTab === 'menu' ? 'border-brand-600 text-brand-600' : 'border-transparent text-slate-500'}"><i data-lucide="utensils-crossed" class="w-4 h-4"></i> Menu & IA</button>
+                        <button onclick="state.clientTab='orders'; render();" class="py-3.5 text-sm font-bold border-b-2 flex items-center gap-2 ${state.clientTab === 'orders' ? 'border-brand-600 text-brand-600' : 'border-transparent text-slate-500'}"><i data-lucide="map-pin" class="w-4 h-4"></i> Suivi Maps & Commandes</button>
+                    </div>
+                </div>
+                <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6 pb-24">
+                    ${state.clientTab === 'menu' ? renderClientMenu() : renderClientOrders()}
+                </main>
+            `;
+        }
+
+        function askLakeishaAI() {
+            const q = (document.getElementById('ai-input')?.value || state.aiPrompt).toLowerCase().trim();
+            if (!q) { showToast('Dis-moi ton envie ou ton humeur !', 'warning'); return; }
+            state.aiPrompt = q;
+            let rec = state.data.menu[0];
+            if (q.includes('fatigu') || q.includes('épuis') || q.includes('réconfort') || q.includes('faim')) rec = state.data.menu.find(m => m.id === 'p3') || state.data.menu[0];
+            else if (q.includes('rapide') || q.includes('pressé') || q.includes('soif') || q.includes('frais')) rec = state.data.menu.find(m => m.id === 'p5') || state.data.menu[0];
+            else if (q.includes('fête') || q.includes('anniv') || q.includes('mariage') || q.includes('traiteur')) rec = state.data.menu.find(m => m.id === 'p7') || state.data.menu.find(m => m.id === 'p6');
+            else if (q.includes('amis') || q.includes('partage') || q.includes('pizza')) rec = state.data.menu.find(m => m.id === 'p2') || state.data.menu[0];
+            state.aiResponse = { item: rec, message: `Selon ton envie (« ${q} »), je te recommande : ${rec.name} (${formatUSD(rec.price)}).` };
+            render();
+        }
+
+        function renderClientMenu() {
+            const filtered = state.data.menu.filter(item => {
+                const matchCat = state.clientCategory === 'Tous' || item.category === state.clientCategory;
+                const q = state.clientSearch.toLowerCase();
+                return matchCat && (item.name.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q));
+            });
+
+            return `
+                <!-- Assistant IA Chef Émotionnel -->
+                <section class="bg-gradient-to-r from-slateDark-950 via-slateDark-900 to-brand-900 text-white rounded-3xl p-5 sm:p-6 mb-6 shadow-lg">
+                    <div class="flex items-center gap-2 text-brand-400 text-xs font-bold uppercase tracking-wider mb-1">
+                        <i data-lucide="sparkles" class="w-4 h-4"></i> IA Chef Émotionnel LAKEISHA
+                    </div>
+                    <h2 class="text-lg sm:text-xl font-extrabold mb-3">Dis-moi ton humeur, je choisis ton plat.</h2>
+                    <div class="flex flex-col sm:flex-row gap-2">
+                        <input id="ai-input" type="text" value="${state.aiPrompt}" placeholder="Ex: Je suis épuisé, je veux un truc chaud / J'organise une fête..."
+                            class="flex-1 px-4 py-2.5 rounded-xl bg-white text-slateDark-950 text-sm focus:outline-none">
+                        <button onclick="askLakeishaAI()" class="bg-brand-600 hover:bg-brand-500 text-white font-bold px-5 py-2.5 rounded-xl text-sm shrink-0">Demander à l'IA</button>
+                    </div>
+                    ${state.aiResponse ? `
+                        <div class="mt-3 bg-white/10 border border-white/20 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+                            <span>${state.aiResponse.message}</span>
+                            <button onclick="addToCart('${state.aiResponse.item.id}')" class="bg-white text-slateDark-950 font-bold px-3 py-1.5 rounded-lg text-xs">+ Ajouter ce plat</button>
+                        </div>
+                    ` : ''}
+                </section>
+
+                <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 mb-4">
+                    ${CATEGORIES.map(cat => `
+                        <button onclick="state.clientCategory='${cat}'; render();" class="shrink-0 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold ${state.clientCategory === cat ? 'bg-slateDark-950 text-white' : 'bg-white text-slate-600 border border-slate-200'}">${cat}</button>
+                    `).join('')}
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                    ${filtered.map(item => {
+                        const inCart = state.cart.find(c => c.id === item.id);
+                        return `
+                            <article class="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden flex flex-col justify-between">
+                                <div>
+                                    <div class="relative h-44 bg-slate-100">
+                                        <img src="${item.image}" onerror="this.src='${FALLBACK_IMG}'" class="w-full h-full object-cover">
+                                        <span class="absolute top-2.5 left-2.5 bg-slateDark-950/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">${item.station}</span>
+                                        ${item.station === 'PATISSERIE' ? `<span class="absolute top-2.5 right-2.5 bg-amber-400 text-slateDark-950 text-[10px] font-bold px-2 py-0.5 rounded-full">Acompte 50%</span>` : ''}
+                                    </div>
+                                    <div class="p-4">
+                                        <h3 class="font-bold text-slateDark-950 text-sm sm:text-base mb-1">${item.name}</h3>
+                                        <p class="text-xs text-slate-500 line-clamp-2">${item.desc}</p>
+                                    </div>
+                                </div>
+                                <div class="px-4 pb-4 flex items-center justify-between">
+                                    <span class="font-extrabold text-lg text-slateDark-950">${formatUSD(item.price)}</span>
+                                    ${inCart ? `
+                                        <div class="flex items-center gap-2 bg-brand-50 border border-brand-200 rounded-xl p-1">
+                                            <button onclick="updateCartQty('${item.id}', -1)" class="w-7 h-7 rounded-lg bg-white text-brand-600 font-bold">-</button>
+                                            <span class="text-sm font-extrabold w-5 text-center">${inCart.qty}</span>
+                                            <button onclick="updateCartQty('${item.id}', 1)" class="w-7 h-7 rounded-lg bg-brand-600 text-white font-bold">+</button>
+                                        </div>
+                                    ` : `<button onclick="addToCart('${item.id}')" class="bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl">+ Ajouter</button>`}
+                                </div>
+                            </article>
+                        `;
+                    }).join('')}
+                </div>
+            `;
+        }
+
+        function renderClientOrders() {
+            const myOrders = state.data.orders.filter(o => o.customerId === state.session.id || o.customer.toLowerCase() === state.session.name.toLowerCase());
+            const selected = myOrders.find(o => o.id === state.activeTrackingOrderId) || myOrders[0];
+            return `
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    <div class="lg:col-span-8 space-y-4">
+                        ${selected ? `
+                            <div class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm">
+                                <div class="flex flex-wrap justify-between gap-2 mb-4">
+                                    <div>
+                                        <span class="text-xs font-bold uppercase text-brand-600">Suivi en direct • Code retrait : ${selected.pickupCode || '----'}</span>
+                                        <h2 class="text-2xl font-extrabold text-slateDark-950">${selected.id}</h2>
+                                        <p class="text-xs text-slate-500">${selected.mode || 'Livraison'} • ETA : <strong>${getETA(selected.createdAt, selected.estMinutes)}</strong></p>
+                                    </div>
+                                    <span class="h-fit px-3 py-1 rounded-full text-xs font-bold bg-brand-100 text-brand-700">${selected.deliveryStatus}</span>
+                                </div>
+                                <div id="tracking-map" class="mb-4 border border-slate-200"></div>
+                                <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 text-sm">
+                                    <div>
+                                        <p class="text-xs text-slate-500">Paiement : <strong>${selected.paymentMethod}</strong> (${selected.paymentStatus})</p>
+                                        <p class="font-extrabold text-brand-600">${formatUSD(selected.total)} ${selected.balanceDue > 0 ? `<span class="text-xs text-amber-600">(Solde restant : ${formatUSD(selected.balanceDue)})</span>` : ''}</p>
+                                    </div>
+                                    <button onclick="openReceiptModal('${selected.id}')" class="bg-slateDark-950 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-1.5"><i data-lucide="receipt" class="w-4 h-4"></i> Voir le Reçu</button>
+                                </div>
+                            </div>
+                        ` : `<div class="bg-white rounded-3xl p-10 text-center text-slate-500 border border-slate-100">Aucune commande pour l'instant.</div>`}
+                    </div>
+                    <div class="lg:col-span-4 space-y-2.5">
+                        <h3 class="font-bold text-xs uppercase text-slate-500 px-1">Historique (${myOrders.length})</h3>
+                        ${myOrders.map(o => `
+                            <button onclick="state.activeTrackingOrderId='${o.id}'; render();" class="w-full text-left bg-white p-4 rounded-2xl border ${selected && selected.id === o.id ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-slate-100'} flex justify-between items-center">
+                                <div><p class="font-bold text-sm">${o.id}</p><p class="text-xs text-slate-500">${formatUSD(o.total)} • Code ${o.pickupCode || '----'}</p></div>
+                                <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100">${o.deliveryStatus}</span>
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function initTrackingMap() {
+            const el = document.getElementById('tracking-map');
+            if (!el || typeof L === 'undefined') return;
+            const myOrders = state.data.orders.filter(o => o.customerId === state.session.id || o.customer.toLowerCase() === state.session.name.toLowerCase());
+            const selected = myOrders.find(o => o.id === state.activeTrackingOrderId) || myOrders[0];
+            if (!selected) return;
+
+            const destZone = ZONES.find(z => z.name === selected.zone) || ZONES[0];
+            if (leafletMap) { leafletMap.remove(); leafletMap = null; }
+            if (mapTimer) clearInterval(mapTimer);
+
+            leafletMap = L.map('tracking-map').setView([KITCHEN_COORDS.lat, KITCHEN_COORDS.lng], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(leafletMap);
+            L.marker([KITCHEN_COORDS.lat, KITCHEN_COORDS.lng]).addTo(leafletMap).bindPopup('Cuisine LAKEISHA FOOD');
+            L.marker([destZone.lat, destZone.lng]).addTo(leafletMap).bindPopup(`Destination : ${selected.zone}`);
+
+            let step = 0;
+            courierMarker = L.marker([KITCHEN_COORDS.lat, KITCHEN_COORDS.lng]).addTo(leafletMap).bindPopup(`Livreur : ${selected.driver || 'Assignation...'}`);
+            if (selected.deliveryStatus === 'En route') {
+                mapTimer = setInterval(() => {
+                    step = Math.min(1, step + 0.08);
+                    const lat = KITCHEN_COORDS.lat + (destZone.lat - KITCHEN_COORDS.lat) * step;
+                    const lng = KITCHEN_COORDS.lng + (destZone.lng - KITCHEN_COORDS.lng) * step;
+                    courierMarker.setLatLng([lat, lng]);
+                    if (step >= 1) clearInterval(mapTimer);
+                }, 2000);
+            } else if (selected.deliveryStatus === 'Livrée') {
+                courierMarker.setLatLng([destZone.lat, destZone.lng]);
+            }
+        }
+
+        // --- PANIER & ACOMPTE 50% ---
+        function getCartTotals() {
+            const subtotal = state.cart.reduce((s, i) => s + i.price * i.qty, 0);
+            const zoneObj = ZONES.find(z => z.name === ((state.session && state.session.zone) || ZONES[0].name)) || ZONES[0];
+            const deliveryFee = state.cart.length > 0 && state.orderMode === 'Livraison' ? zoneObj.fee : 0;
+            const discount = subtotal * (state.appliedPromo ? (PROMO_CODES[state.appliedPromo] || 0) : 0);
+            const tax = Math.max(0, subtotal - discount) * (Number(state.data.taxRate || 0) / 100);
+            const total = Math.max(0, subtotal - discount) + deliveryFee + tax;
+            const hasPlanned = state.cart.some(i => i.station === 'PATISSERIE');
+            const depositRequired = hasPlanned ? total * 0.5 : 0;
+            const amountDueNow = hasPlanned ? depositRequired : total;
+            return { subtotal, deliveryFee, discount, tax, total, hasPlanned, depositRequired, amountDueNow, zoneObj };
+        }
+
+        function addToCart(id) {
+            const item = state.data.menu.find(m => m.id === id);
+            if (!item) return;
+            const ex = state.cart.find(c => c.id === id);
+            if (ex) ex.qty++; else state.cart.push({ ...item, qty: 1 });
+            render();
+            showToast(`${item.name} ajouté.`);
+        }
+        function updateCartQty(id, delta) {
+            const idx = state.cart.findIndex(c => c.id === id);
+            if (idx === -1) return;
+            state.cart[idx].qty += delta;
+            if (state.cart[idx].qty <= 0) state.cart.splice(idx, 1);
+            render();
+            if (!document.getElementById('cart-drawer').classList.contains('translate-x-full')) renderCartDrawer();
+        }
+        function openCartDrawer() { renderCartDrawer(); document.getElementById('cart-backdrop').classList.remove('hidden'); document.getElementById('cart-drawer').classList.remove('translate-x-full'); }
+        function closeCartDrawer() { document.getElementById('cart-backdrop').classList.add('hidden'); document.getElementById('cart-drawer').classList.add('translate-x-full'); }
+
+        function renderCartDrawer() {
+            const body = document.getElementById('cart-drawer-body');
+            if (!state.cart.length) { body.innerHTML = `<div class="text-center py-16 text-slate-400">Panier vide</div>`; return; }
+            const t = getCartTotals();
+            body.innerHTML = `
+                <div class="space-y-2">
+                    ${state.cart.map(i => `
+                        <div class="flex items-center justify-between bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-xs">
+                            <div><strong>${i.qty}x ${i.name}</strong><br><span class="text-brand-600 font-bold">${formatUSD(i.price * i.qty)}</span></div>
+                            <div class="flex gap-1">
+                                <button onclick="updateCartQty('${i.id}', -1)" class="w-6 h-6 bg-white border rounded">-</button>
+                                <button onclick="updateCartQty('${i.id}', 1)" class="w-6 h-6 bg-slateDark-950 text-white rounded">+</button>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                    <button onclick="state.orderMode='Livraison'; renderCartDrawer();" class="py-2 rounded-xl font-bold border ${state.orderMode === 'Livraison' ? 'bg-slateDark-950 text-white' : 'bg-white'}">Livraison</button>
+                    <button onclick="state.orderMode='Take-away'; renderCartDrawer();" class="py-2 rounded-xl font-bold border ${state.orderMode === 'Take-away' ? 'bg-slateDark-950 text-white' : 'bg-white'}">Take-away</button>
+                </div>
+                <div class="space-y-2 text-xs">
+                    <select onchange="state.paymentMethod=this.value; renderCartDrawer();" class="w-full px-3 py-2 bg-slate-50 border rounded-xl">
+                        <option value="M-Pesa" ${state.paymentMethod === 'M-Pesa' ? 'selected' : ''}>M-Pesa (Mobile Money)</option>
+                        <option value="Airtel Money" ${state.paymentMethod === 'Airtel Money' ? 'selected' : ''}>Airtel Money</option>
+                        <option value="Orange Money" ${state.paymentMethod === 'Orange Money' ? 'selected' : ''}>Orange Money</option>
+                        <option value="Cash à la livraison" ${state.paymentMethod === 'Cash à la livraison' ? 'selected' : ''}>Cash à la livraison / comptoir</option>
+                    </select>
+                    ${state.paymentMethod !== 'Cash à la livraison' ? `<input type="tel" value="${state.paymentPhone}" oninput="state.paymentPhone=this.value" placeholder="Numéro Mobile Money (+243...)" class="w-full px-3 py-2 bg-slate-50 border rounded-xl">` : ''}
+                </div>
+                <div class="bg-slate-50 p-3.5 rounded-2xl text-xs space-y-1 border">
+                    <div class="flex justify-between"><span>Sous-total</span><span>${formatUSD(t.subtotal)}</span></div>
+                    <div class="flex justify-between"><span>Livraison</span><span>${formatUSD(t.deliveryFee)}</span></div>
+                    <div class="flex justify-between"><span>TVA (${state.data.taxRate}%)</span><span>${formatUSD(t.tax)}</span></div>
+                    <div class="flex justify-between font-extrabold text-sm border-t pt-2"><span>Total</span><span>${formatUSD(t.total)}</span></div>
+                    ${t.hasPlanned ? `<div class="flex justify-between text-amber-700 font-bold pt-1"><span>Acompte requis (50%)</span><span>${formatUSD(t.amountDueNow)}</span></div>` : ''}
+                </div>
+                <button onclick="submitClientOrder()" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-bold py-3.5 rounded-2xl">Valider (${formatUSD(t.amountDueNow)})</button>
+            `;
+        }
+
+        function submitClientOrder() {
+            const t = getCartTotals();
+            const num = state.data.nextOrderNum++;
+            const isCash = state.paymentMethod === 'Cash à la livraison';
+            const order = {
+                id: `CMD-${num}`, invoiceId: `FAC-${num}`, receiptId: isCash ? null : `REC-${9000 + (num % 900)}`,
+                pickupCode: String(Math.floor(1000 + Math.random() * 9000)),
+                customerId: state.session.id, customer: state.session.name, phone: state.session.phone,
+                zone: t.zoneObj.name, address: state.session.address || 'Comptoir LAKEISHA FOOD', mode: state.orderMode,
+                items: state.cart.map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty, station: i.station })),
+                subtotal: t.subtotal, deliveryFee: t.deliveryFee, discount: t.discount, tax: t.tax, total: t.total,
+                depositRequired: t.depositRequired, amountPaid: isCash ? 0 : t.amountDueNow, balanceDue: isCash ? t.total : (t.total - t.amountDueNow),
+                paymentMethod: state.paymentMethod, paymentPhone: state.paymentPhone, paymentStatus: isCash ? 'En attente' : (t.hasPlanned ? 'Acompte payé' : 'Payée'),
+                deliveryStatus: 'En attente', driver: '', estMinutes: 25, createdAt: new Date().toISOString()
+            };
+            state.data.orders.unshift(order);
+            state.cart = []; state.activeTrackingOrderId = order.id; state.clientTab = 'orders';
+            saveData(); closeCartDrawer(); render();
+            showToast(`Commande ${order.id} envoyée ! Code : ${order.pickupCode}`);
+            openReceiptModal(order.id);
+        }
+
+        // --- ESPACE ADMIN + KDS ---
+        function toggleAdminSidebar() {
+            document.getElementById('admin-sidebar')?.classList.toggle('-translate-x-full');
+            document.getElementById('admin-sidebar-overlay')?.classList.toggle('hidden');
+        }
+        function setAdminPage(page) { state.adminPage = page; render(); }
+
+        function renderAdminApp() {
+            const nav = [
+                { id: 'dashboard', label: 'Tableau de bord', icon: 'layout-dashboard' },
+                { id: 'kds', label: 'Écran Cuisine (KDS)', icon: 'flame' },
+                { id: 'deliveries', label: 'Livraisons', icon: 'bike' },
+                { id: 'invoices', label: 'Factures & Reçus', icon: 'file-text' },
+                { id: 'menu-mgmt', label: 'Gestion Menu', icon: 'utensils' }
+            ];
+            let content = '';
+            if (state.adminPage === 'dashboard') content = renderAdminDashboard();
+            else if (state.adminPage === 'kds') content = renderAdminKDS();
+            else if (state.adminPage === 'deliveries') content = renderAdminDeliveries();
+            else if (state.adminPage === 'invoices') content = renderAdminInvoices();
+            else content = renderAdminMenuMgmt();
+
+            return `
+                <div class="flex-1 flex relative">
+                    <div id="admin-sidebar-overlay" onclick="toggleAdminSidebar()" class="fixed inset-0 bg-black/50 z-30 hidden lg:hidden"></div>
+                    <aside id="admin-sidebar" class="fixed lg:sticky top-16 left-0 z-40 h-[calc(100vh-4rem)] w-64 bg-slateDark-950 text-white p-4 space-y-1.5 transform -translate-x-full lg:translate-x-0 transition-transform shrink-0">
+                        ${nav.map(n => `<button onclick="setAdminPage('${n.id}')" class="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium ${state.adminPage === n.id ? 'bg-brand-600 text-white' : 'text-slate-300 hover:bg-slate-800'}"><i data-lucide="${n.icon}" class="w-4 h-4"></i>${n.label}</button>`).join('')}
+                    </aside>
+                    <main class="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">${content}</main>
+                </div>
+            `;
+        }
+
+        function renderAdminKDS() {
+            const activeOrders = state.data.orders.filter(o => ['En attente', 'En préparation'].includes(o.deliveryStatus));
+            return `
+                <h2 class="text-2xl font-extrabold text-slateDark-950 mb-4">Écran Cuisine (KDS par postes)</h2>
+                <div class="flex flex-wrap gap-2 mb-5">
+                    ${STATIONS.map(s => `<button onclick="state.kdsStation='${s.id}'; render();" class="px-3.5 py-1.5 rounded-full text-xs font-bold ${state.kdsStation === s.id ? 'bg-slateDark-950 text-white' : 'bg-white border text-slate-600'}">${s.label}</button>`).join('')}
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    ${activeOrders.map(o => {
+                        const items = state.kdsStation === 'ALL' ? o.items : o.items.filter(i => i.station === state.kdsStation);
+                        if (!items.length) return '';
+                        return `
+                            <div class="bg-white rounded-2xl p-4 border-l-4 border-brand-500 shadow-sm space-y-3">
+                                <div class="flex justify-between items-center"><strong class="text-brand-600">${o.id}</strong><span class="text-xs font-bold bg-slate-100 px-2 py-0.5 rounded">Code ${o.pickupCode}</span></div>
+                                <ul class="text-sm space-y-1">${items.map(it => `<li><strong>${it.qty}x</strong> ${it.name} <span class="text-[10px] text-slate-400">(${it.station})</span></li>`).join('')}</ul>
+                                <div class="flex gap-2">
+                                    <button onclick="updateOrderStatus('${o.id}', 'En préparation')" class="flex-1 bg-amber-100 text-amber-800 text-xs font-bold py-2 rounded-xl">Préparer</button>
+                                    <button onclick="updateOrderStatus('${o.id}', 'En route')" class="flex-1 bg-emerald-600 text-white text-xs font-bold py-2 rounded-xl">Prêt / En route</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('') || '<p class="text-slate-500">Aucune commande active pour ce poste.</p>'}
+                </div>
+            `;
+        }
+
+        function renderAdminDashboard() {
+            const orders = state.data.orders;
+            const revenue = orders.reduce((s, o) => s + (o.amountPaid || 0), 0);
+            return `
+                <h2 class="text-2xl font-extrabold text-slateDark-950 mb-5">Tableau de bord Admin</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div class="bg-white rounded-2xl p-5 border shadow-sm"><p class="text-xs font-bold uppercase text-slate-400">Encaissé</p><p class="text-3xl font-extrabold text-emerald-600 mt-1">${formatUSD(revenue)}</p></div>
+                    <div class="bg-white rounded-2xl p-5 border shadow-sm"><p class="text-xs font-bold uppercase text-slate-400">Total commandes</p><p class="text-3xl font-extrabold text-slateDark-950 mt-1">${orders.length}</p></div>
+                    <div class="bg-white rounded-2xl p-5 border shadow-sm"><p class="text-xs font-bold uppercase text-slate-400">En cuisine</p><p class="text-3xl font-extrabold text-brand-600 mt-1">${orders.filter(o => o.deliveryStatus === 'En attente' || o.deliveryStatus === 'En préparation').length}</p></div>
+                </div>
+            `;
+        }
+
+        function renderAdminDeliveries() {
+            return `
+                <h2 class="text-2xl font-extrabold text-slateDark-950 mb-5">Commandes & Livraisons</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    ${state.data.orders.map(o => `
+                        <div class="bg-white rounded-2xl p-4 border shadow-sm space-y-2">
+                            <div class="flex justify-between"><strong>${o.id} — ${o.customer}</strong><span class="font-bold text-brand-600">${formatUSD(o.total)}</span></div>
+                            <p class="text-xs text-slate-500">${o.mode} • ${o.zone} • Code retrait : ${o.pickupCode}</p>
+                            <div class="flex gap-2">
+                                <select onchange="updateOrderDriver('${o.id}', this.value)" class="flex-1 px-2 py-1.5 text-xs bg-slate-50 border rounded-lg">
+                                    <option value="">-- Livreur --</option>
+                                    ${state.data.drivers.map(d => `<option value="${d.name}" ${o.driver === d.name ? 'selected' : ''}>${d.name}</option>`).join('')}
+                                </select>
+                                <select onchange="updateOrderStatus('${o.id}', this.value)" class="flex-1 px-2 py-1.5 text-xs bg-brand-50 border rounded-lg">
+                                    ${ORDER_STATUSES.map(st => `<option value="${st}" ${o.deliveryStatus === st ? 'selected' : ''}>${st}</option>`).join('')}
+                                </select>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function updateOrderDriver(id, name) { const o = state.data.orders.find(x => x.id === id); if (o) { o.driver = name; saveData(); render(); showToast('Livreur assigné.'); } }
+        function updateOrderStatus(id, status) { const o = state.data.orders.find(x => x.id === id); if (o) { o.deliveryStatus = status; saveData(); render(); showToast(`Statut : ${status}`); } }
+
+        function renderAdminInvoices() {
+            return `
+                <h2 class="text-2xl font-extrabold text-slateDark-950 mb-5">Factures & Reçus</h2>
+                <div class="bg-white rounded-2xl border shadow-sm overflow-x-auto">
+                    <table class="w-full text-left text-sm">
+                        <thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="px-4 py-3">Commande</th><th class="px-4 py-3">Client</th><th class="px-4 py-3">Paiement</th><th class="px-4 py-3">Total</th><th class="px-4 py-3 text-right">Ticket</th></tr></thead>
+                        <tbody class="divide-y">
+                            ${state.data.orders.map(o => `<tr><td class="px-4 py-3 font-bold">${o.id}</td><td class="px-4 py-3">${o.customer}</td><td class="px-4 py-3 text-xs">${o.paymentMethod} (${o.paymentStatus})</td><td class="px-4 py-3 font-bold">${formatUSD(o.total)}</td><td class="px-4 py-3 text-right"><button onclick="openReceiptModal('${o.id}')" class="bg-slateDark-950 text-white text-xs px-3 py-1.5 rounded-lg">Reçu 80mm</button></td></tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+        }
+
+        function renderAdminMenuMgmt() {
+            return `
+                <h2 class="text-2xl font-extrabold text-slateDark-950 mb-5">Gestion du Menu (${state.data.menu.length} plats)</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    ${state.data.menu.map(i => `<div class="bg-white rounded-2xl p-4 border shadow-sm flex gap-3"><img src="${i.image}" onerror="this.src='${FALLBACK_IMG}'" class="w-16 h-16 rounded-xl object-cover"><div><p class="font-bold text-sm">${i.name}</p><p class="text-xs text-slate-500">${i.station} • ${formatUSD(i.price)}</p></div></div>`).join('')}
+                </div>
+            `;
+        }
+
+        // --- MODALS & IMPRESSION ---
+        function openReceiptModal(orderId) {
+            const o = state.data.orders.find(x => x.id === orderId);
+            if (!o) return;
+            const html = `
+                <div class="max-w-[300px] mx-auto bg-white p-5 rounded-xl border font-mono text-xs text-slate-800">
+                    <div class="text-center border-b border-dashed pb-2 mb-2"><strong>LAKEISHA FOOD</strong><br><span class="text-[10px]">Goma, RDC • Code retrait : ${o.pickupCode}</span></div>
+                    <div class="space-y-1 mb-2">${o.items.map(it => `<div class="flex justify-between"><span>${it.qty}x ${it.name}</span><span>${formatUSD(it.price * it.qty)}</span></div>`).join('')}</div>
+                    <div class="border-t border-dashed pt-2 space-y-1">
+                        <div class="flex justify-between"><span>Total</span><strong>${formatUSD(o.total)}</strong></div>
+                        <div class="flex justify-between"><span>Payé (${o.paymentMethod})</span><span>${formatUSD(o.amountPaid)}</span></div>
+                        ${o.balanceDue > 0 ? `<div class="flex justify-between font-bold"><span>Solde restant</span><span>${formatUSD(o.balanceDue)}</span></div>` : ''}
+                    </div>
+                </div>
+            `;
+            document.getElementById('modal-title').textContent = `Reçu 80mm — ${o.id}`;
+            document.getElementById('modal-body').innerHTML = html;
+            document.getElementById('modal-footer').innerHTML = `<button onclick="closeModal()" class="px-4 py-2 text-xs font-semibold text-slate-600">Fermer</button><button onclick="printDoc()" class="px-4 py-2 text-xs font-bold bg-brand-600 text-white rounded-xl">Imprimer</button>`;
+            const b = document.getElementById('modal-backdrop'); b.classList.remove('hidden'); b.classList.add('flex');
+        }
+        function closeModal() { const b = document.getElementById('modal-backdrop'); b.classList.add('hidden'); b.classList.remove('flex'); }
+        function printDoc() { const area = document.getElementById('print-area'); area.innerHTML = document.getElementById('modal-body').innerHTML; area.classList.remove('hidden'); window.print(); area.classList.add('hidden'); }
+
+        window.onload = render;
+    </script>
+</body>
+</html>
